@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Server Thermal & Resource Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: #111827;
+            color: #e5e7eb;
+        }
+        .container {
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 16px;
+            align-items: center;
+        }
+        .title {
+            margin: 0;
+            font-size: clamp(1.75rem, 2.5vw, 2.5rem);
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 16px;
+            margin-top: 24px;
+        }
+        .card {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 18px;
+            padding: 20px;
+            box-shadow: 0 20px 45px rgba(0,0,0,0.18);
+        }
+        .metric-title {
+            font-size: 0.95rem;
+            color: #9ca3af;
+            margin-bottom: 12px;
+        }
+        .metric-value {
+            font-size: 3rem;
+            line-height: 1;
+            margin: 0;
+        }
+        .metric-subtitle {
+            margin: 8px 0 0;
+            color: #94a3b8;
+            font-size: 0.95rem;
+        }
+        canvas {
+            width: 100% !important;
+            height: auto !important;
+        }
+        .footer {
+            margin-top: 28px;
+            color: #94a3b8;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h1 class="title">Server Thermal & Resource Monitor</h1>
+                <p class="metric-subtitle">Live CPU, RAM, and temperature tracking.</p>
+            </div>
+            <div class="metric-subtitle">Auto-refresh every 3 seconds.</div>
+        </div>
+
+        <div class="grid">
+            <div class="card">
+                <div class="metric-title">CPU Usage</div>
+                <p id="cpuValue" class="metric-value">--%</p>
+            </div>
+            <div class="card">
+                <div class="metric-title">RAM Usage</div>
+                <p id="ramValue" class="metric-value">--%</p>
+            </div>
+            <div class="card">
+                <div class="metric-title">Temperatures</div>
+                <p id="tempValue" class="metric-value">--</p>
+                <p class="metric-subtitle">Sensor readings (if available).</p>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top: 24px;">
+            <canvas id="usageChart"></canvas>
+        </div>
+
+        <div class="footer">Built with Flask, psutil, and Chart.js inside Docker.</div>
+    </div>
+
+    <script>
+        const cpuValue = document.getElementById('cpuValue');
+        const ramValue = document.getElementById('ramValue');
+        const tempValue = document.getElementById('tempValue');
+        const ctx = document.getElementById('usageChart').getContext('2d');
+        const labels = [];
+        const cpuData = [];
+        const ramData = [];
+        const tempData = [];
+
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: 'CPU %',
+                        data: cpuData,
+                        borderColor: '#60a5fa',
+                        backgroundColor: 'rgba(96,165,250,0.15)',
+                        tension: 0.3,
+                        fill: true,
+                    },
+                    {
+                        label: 'RAM %',
+                        data: ramData,
+                        borderColor: '#34d399',
+                        backgroundColor: 'rgba(52,211,153,0.15)',
+                        tension: 0.3,
+                        fill: true,
+                    },
+                    {
+                        label: 'Temp °C',
+                        data: tempData,
+                        borderColor: '#f97316',
+                        backgroundColor: 'rgba(249,115,22,0.15)',
+                        tension: 0.3,
+                        fill: true,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: '#cbd5e1' },
+                        grid: { color: 'rgba(148,163,184,0.2)' }
+                    },
+                    x: {
+                        ticks: { color: '#cbd5e1' },
+                        grid: { color: 'rgba(148,163,184,0.2)' }
+                    }
+                },
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1' } }
+                }
+            }
+        });
+
+        let isFetching = false;
+        const pollIntervalMs = 3000;
+
+        async function fetchStats() {
+            if (isFetching) {
+                return;
+            }
+            isFetching = true;
+            try {
+                const response = await fetch('/api/stats');
+                const data = await response.json();
+                cpuValue.textContent = `${data.cpu.toFixed(1)}%`;
+                ramValue.textContent = `${data.ram.toFixed(1)}%`;
+
+                const tempList = Object.entries(data.temps)
+                    .flatMap(([key, values]) => values.map(v => `${key}: ${v.toFixed(1)}°C`));
+                tempValue.textContent = tempList.length ? tempList.join(', ') : 'Not available';
+
+                const timestamp = new Date().toLocaleTimeString();
+                labels.push(timestamp);
+                cpuData.push(data.cpu);
+                ramData.push(data.ram);
+                tempData.push(tempList.length ? Math.max(...Object.values(data.temps).flat()) : 0);
+
+                if (labels.length > 20) {
+                    labels.shift();
+                    cpuData.shift();
+                    ramData.shift();
+                    tempData.shift();
+                }
+
+                chart.update();
+            } catch (error) {
+                console.error('Failed to fetch stats', error);
+            } finally {
+                isFetching = false;
+            }
+        }
+
+        fetchStats();
+        setInterval(() => {
+            fetchStats();
+        }, pollIntervalMs);
+    </script>
+</body>
+</html>
